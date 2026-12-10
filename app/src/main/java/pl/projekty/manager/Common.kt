@@ -133,3 +133,22 @@ fun ConfirmDialog(text: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
         dismissButton = { TextButton(onClick = onDismiss) { Text("Anuluj") } }
     )
 }
+
+/** Lista rozwijana: „Pusty” albo jeden z szablonów (id to nazwa). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TemplatePicker(options: List<Pair<String, String>>, value: String?, emptyLabel: String = "Pusty (bez szablonu)", onPick: (String?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val label = options.find { it.first == value }?.second ?: emptyLabel
+    ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
+        OutlinedTextField(
+            value = label, onValueChange = {}, readOnly = true,
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
+            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
+        )
+        ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem({ Text(emptyLabel) }, { onPick(null); open = false })
+            options.forEach { (id, name) -> DropdownMenuItem({ Text(name) }, { onPick(id); open = false }) }
+        }
+    }
+}

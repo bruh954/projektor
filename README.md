@@ -11,6 +11,10 @@ Natywna aplikacja (Kotlin + Jetpack Compose), działa offline, dane trzymane lok
   - **symulacja przebiegu** (żetony jak w BPMN, wybór gałęzi na decyzjach);
   - **utwórz zadania z kroków procesu** jednym kliknięciem;
   - **import / eksport plików `.bpmn`** (BPMN 2.0 – otwiera się w Camunda Modeler, bpmn.io, draw.io).
+- **Szablony projektów i procesów** – wbudowane (IT, remont, wydarzenie, marketing; akceptacja dokumentu, zakup, reklamacja, wdrożenie pracownika, change request) oraz własne:
+  - każdy szablon można edytować (zadania, procesy, diagram), usuwać i dodawać nowe,
+  - „Zapisz jako szablon” z dowolnego projektu lub procesu,
+  - wybór szablonu przy tworzeniu projektu i procesu, przywracanie wbudowanych.
 - **Dziennik projektu** – wpisy z datą + automatyczne wpisy (utworzenie projektu, ukończenie zadania, import).
 - **Import / eksport danych**
   - JSON – pełna kopia zapasowa (przeniesienie na inny telefon),

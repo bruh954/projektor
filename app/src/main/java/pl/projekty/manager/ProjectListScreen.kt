@@ -26,7 +26,8 @@ import java.util.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProjectListScreen(projects: List<Project>, vm: ProjectViewModel, onOpen: (String) -> Unit) {
+fun ProjectListScreen(projects: List<Project>, vm: ProjectViewModel, onOpen: (String) -> Unit, onOpenTemplates: () -> Unit) {
+    val templates by vm.templates.collectAsState()
     var editing by remember { mutableStateOf<Project?>(null) }
     var creating by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf<ProjectStatus?>(ProjectStatus.ACTIVE) }
@@ -73,6 +74,10 @@ fun ProjectListScreen(projects: List<Project>, vm: ProjectViewModel, onOpen: (St
                             text = { Text("Eksportuj zadania (CSV)") },
                             leadingIcon = { Icon(Icons.Default.TableChart, null) },
                             onClick = { menuOpen = false; exportCsv.launch("zadania-$stamp.csv") })
+                        DropdownMenuItem(
+                            text = { Text("Szablony projektów i procesów") },
+                            leadingIcon = { Icon(Icons.Default.Dashboard, null) },
+                            onClick = { menuOpen = false; onOpenTemplates() })
                         HorizontalDivider()
                         DropdownMenuItem(
                             text = { Text("Format pliku CSV – pomoc") },
@@ -129,7 +134,13 @@ fun ProjectListScreen(projects: List<Project>, vm: ProjectViewModel, onOpen: (St
         }
     }
 
-    if (creating) ProjectDialog(null, onSave = { vm.saveProject(it); creating = false }, onDismiss = { creating = false })
+    if (creating) ProjectDialog(
+        null,
+        onSave = { vm.saveProject(it); creating = false; onOpen(it.id) },
+        onDismiss = { creating = false },
+        templates = templates.filter { it.id != Templates.PROCESS_LIBRARY_ID },
+        onCreateFromTemplate = { tplId, fields -> val p = vm.createProjectFromTemplate(tplId, fields); creating = false; onOpen(p.id) }
+    )
     editing?.let { p ->
         ProjectDialog(
             p,
@@ -212,7 +223,18 @@ private fun ProjectCard(p: Project, onClick: () -> Unit, onEdit: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ProjectDialog(initial: Project?, onSave: (Project) -> Unit, onDismiss: () -> Unit, onDelete: (() -> Unit)? = null) {
+fun ProjectDialog(
+    initial: Project?,
+    onSave: (Project) -> Unit,
+    onDismiss: () -> Unit,
+    onDelete: (() -> Unit)? = null,
+    templates: List<Project> = emptyList(),
+    initialTemplateId: String? = null,
+    onCreateFromTemplate: ((String, Project) -> Unit)? = null,
+    title: String? = null
+) {
+    var templateId by remember { mutableStateOf(initialTemplateId) }
+    val tpl = templates.find { it.id == templateId }
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var desc by remember { mutableStateOf(initial?.description ?: "") }
     var color by remember { mutableIntStateOf(initial?.colorIndex ?: 0) }
@@ -221,15 +243,34 @@ fun ProjectDialog(initial: Project?, onSave: (Project) -> Unit, onDismiss: () ->
     var confirmDelete by remember { mutableStateOf(false) }
 
     FormDialog(
-        title = if (initial == null) "Nowy projekt" else "Edytuj projekt",
+        title = title ?: if (initial == null) "Nowy projekt" else "Edytuj projekt",
         confirmEnabled = name.isNotBlank(),
         onConfirm = {
             val base = initial ?: Project(name = name.trim())
-            onSave(base.copy(name = name.trim(), description = desc.trim(), colorIndex = color, status = status, deadline = deadline))
+            val result = base.copy(name = name.trim(), description = desc.trim(), colorIndex = color, status = status, deadline = deadline)
+            if (templateId != null && onCreateFromTemplate != null) onCreateFromTemplate(templateId!!, result) else onSave(result)
         },
         onDismiss = onDismiss,
         onDelete = onDelete?.let { { confirmDelete = true } }
     ) {
+        if (initial == null && templates.isNotEmpty() && onCreateFromTemplate != null) {
+            Text("Szablon", style = MaterialTheme.typography.labelLarge)
+            TemplatePicker(
+                options = templates.map { it.id to it.name },
+                value = templateId,
+                onPick = { id ->
+                    templateId = id
+                    templates.find { it.id == id }?.let { t ->
+                        if (name.isBlank()) name = t.name
+                        color = t.colorIndex
+                    }
+                }
+            )
+            tpl?.let {
+                Text("${it.tasks.size} zadań · ${it.processes.size} procesów" + if (it.description.isNotBlank()) "\n${it.description}" else "",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         OutlinedTextField(name, { name = it }, label = { Text("Nazwa") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(desc, { desc = it }, label = { Text("Opis") }, minLines = 2, modifier = Modifier.fillMaxWidth())
         DateField("Termin", deadline) { deadline = it }

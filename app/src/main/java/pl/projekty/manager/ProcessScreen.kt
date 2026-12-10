@@ -47,6 +47,8 @@ fun ProcessScreen(project: Project, process: Process, vm: ProjectViewModel, onBa
     var editProcess by remember { mutableStateOf(false) }
     var showWarnings by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var saveTpl by remember { mutableStateOf(false) }
+    val isTemplate = project.id == Templates.PROCESS_LIBRARY_ID
     val sim = remember(process.id) { SimulationState() }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -65,7 +67,7 @@ fun ProcessScreen(project: Project, process: Process, vm: ProjectViewModel, onBa
                 title = {
                     Column {
                         Text(process.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(if (sim.running) "Symulacja przebiegu" else project.name, style = MaterialTheme.typography.labelSmall)
+                        Text(if (sim.running) "Symulacja przebiegu" else if (isTemplate) "Szablon procesu" else project.name, style = MaterialTheme.typography.labelSmall)
                     }
                 },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Wstecz") } },
@@ -79,7 +81,9 @@ fun ProcessScreen(project: Project, process: Process, vm: ProjectViewModel, onBa
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem({ Text("Nazwa i opis") }, { menu = false; editProcess = true }, leadingIcon = { Icon(Icons.Default.Edit, null) })
-                        DropdownMenuItem({ Text("Utwórz zadania z kroków") }, {
+                        if (!isTemplate) DropdownMenuItem({ Text("Zapisz jako szablon procesu") }, { menu = false; saveTpl = true },
+                            leadingIcon = { Icon(Icons.Default.BookmarkAdd, null) })
+                        if (!isTemplate) DropdownMenuItem({ Text("Utwórz zadania z kroków") }, {
                             menu = false
                             val n = vm.createTasksFromProcess(project.id, process.id)
                             toast(if (n > 0) "Dodano $n zadań do projektu" else "Wszystkie kroki są już zadaniami")
@@ -171,6 +175,14 @@ fun ProcessScreen(project: Project, process: Process, vm: ProjectViewModel, onBa
         if (confirm) ConfirmDialog("Usunąć proces „${process.name}”?", {
             vm.deleteProcess(project.id, process.id); editProcess = false; onBack()
         }) { confirm = false }
+    }
+    if (saveTpl) {
+        var name by remember { mutableStateOf(process.name) }
+        FormDialog("Zapisz jako szablon procesu", name.isNotBlank(), onConfirm = {
+            vm.saveProcessAsTemplate(process, name.trim()); saveTpl = false; toast("Zapisano szablon „${name.trim()}”")
+        }, onDismiss = { saveTpl = false }) {
+            OutlinedTextField(name, { name = it }, label = { Text("Nazwa szablonu") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        }
     }
     if (showWarnings) AlertDialog(
         onDismissRequest = { showWarnings = false },

@@ -33,25 +33,55 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun App(vm: ProjectViewModel = viewModel()) {
     val projects by vm.projects.collectAsState()
+    val templates by vm.templates.collectAsState()
+    var showTemplates by rememberSaveable { mutableStateOf(false) }
     var openProjectId by rememberSaveable { mutableStateOf<String?>(null) }
     var openProcessId by rememberSaveable { mutableStateOf<String?>(null) }
-    val openProject = projects.find { it.id == openProjectId }
+
+    // Otwarty „projekt” może być zwykłym projektem albo szablonem (w tym biblioteką szablonów procesów)
+    val openTemplate = templates.find { it.id == openProjectId }
+    val openProject = projects.find { it.id == openProjectId } ?: openTemplate
     val openProcess = openProject?.processes?.find { it.id == openProcessId }
+
+    fun closeProject() {
+        openProjectId = null; openProcessId = null
+    }
 
     when {
         openProject != null && openProcess != null -> {
-            BackHandler { openProcessId = null }
-            ProcessScreen(openProject, openProcess, vm, onBack = { openProcessId = null })
+            val back: () -> Unit = {
+                openProcessId = null
+                // szablon procesu otwieramy bezpośrednio z listy szablonów – wracamy do niej
+                if (openProject.id == Templates.PROCESS_LIBRARY_ID) { openProjectId = null }
+            }
+            BackHandler(onBack = back)
+            ProcessScreen(openProject, openProcess, vm, onBack = back)
         }
         openProject != null -> {
-            BackHandler { openProjectId = null }
+            BackHandler { closeProject() }
             ProjectDetailScreen(
                 project = openProject,
                 vm = vm,
-                onBack = { openProjectId = null },
-                onOpenProcess = { openProcessId = it }
+                onBack = { closeProject() },
+                onOpenProcess = { openProcessId = it },
+                isTemplate = openTemplate != null
             )
         }
-        else -> ProjectListScreen(projects = projects, vm = vm, onOpen = { openProjectId = it; openProcessId = null })
+        showTemplates -> {
+            BackHandler { showTemplates = false }
+            TemplatesScreen(
+                vm = vm,
+                onBack = { showTemplates = false },
+                onEditProjectTemplate = { openProjectId = it; openProcessId = null },
+                onEditProcessTemplate = { openProjectId = Templates.PROCESS_LIBRARY_ID; openProcessId = it },
+                onOpenProject = { showTemplates = false; openProjectId = it; openProcessId = null },
+                onOpenProcess = { pid, id -> showTemplates = false; openProjectId = pid; openProcessId = id }
+            )
+        }
+        else -> ProjectListScreen(
+            projects = projects, vm = vm,
+            onOpen = { openProjectId = it; openProcessId = null },
+            onOpenTemplates = { showTemplates = true }
+        )
     }
 }

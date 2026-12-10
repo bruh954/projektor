@@ -12,24 +12,41 @@ import java.io.File
 /** Przechowuje projekty w pliku JSON w pamięci wewnętrznej aplikacji. */
 class ProjectViewModel(app: Application) : AndroidViewModel(app) {
 
-    private val file = File(app.filesDir, "projects.json")
-    private val _projects = MutableStateFlow(load())
-    val projects: StateFlow<List<Project>> = _projects.asStateFlow()
+    /** Lista projektów zapisywana w pliku JSON. */
+    private class Store(private val file: File, initial: () -> List<Project>) {
+        val state = MutableStateFlow(load() ?: initial().also { write(it) })
 
-    private fun load(): List<Project> = runCatching {
-        if (!file.exists()) return emptyList()
-        val arr = JSONArray(file.readText())
-        (0 until arr.length()).map { Project.fromJson(arr.getJSONObject(it)) }
-    }.getOrDefault(emptyList())
+        private fun load(): List<Project>? = runCatching {
+            if (!file.exists()) return null
+            val arr = JSONArray(file.readText())
+            (0 until arr.length()).map { Project.fromJson(arr.getJSONObject(it)) }
+        }.getOrNull()
 
-    private fun update(transform: (List<Project>) -> List<Project>) {
-        val newList = transform(_projects.value)
-        _projects.value = newList
-        val json = JSONArray().apply { newList.forEach { put(it.toJson()) } }
-        val tmp = File(file.parentFile, "projects.json.tmp")
-        tmp.writeText(json.toString())
-        if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+        private fun write(list: List<Project>) {
+            val json = JSONArray().apply { list.forEach { put(it.toJson()) } }
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(json.toString())
+            if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+        }
+
+        fun update(transform: (List<Project>) -> List<Project>) {
+            val newList = transform(state.value)
+            state.value = newList
+            write(newList)
+        }
+
+        fun contains(id: String) = state.value.any { it.id == id }
     }
+
+    private val projectStore = Store(File(app.filesDir, "projects.json")) { emptyList() }
+    private val templateStore = Store(File(app.filesDir, "templates.json")) { Templates.builtIn() }
+
+    val projects: StateFlow<List<Project>> = projectStore.state.asStateFlow()
+
+    /** Szablony projektów + specjalny „projekt” przechowujący bibliotekę szablonów procesów. */
+    val templates: StateFlow<List<Project>> = templateStore.state.asStateFlow()
+
+    private fun update(transform: (List<Project>) -> List<Project>) = projectStore.update(transform)
 
     // --- Projekty ---
     fun saveProject(project: Project) = update { list ->
@@ -37,11 +54,73 @@ class ProjectViewModel(app: Application) : AndroidViewModel(app) {
         else list + project.copy(journal = project.journal + LogEntry(text = "Utworzono projekt", auto = true))
     }
 
-    fun deleteProject(id: String) = update { list -> list.filterNot { it.id == id } }
+    fun deleteProject(id: String) {
+        if (templateStore.contains(id)) templateStore.update { list -> list.filterNot { it.id == id } }
+        else update { list -> list.filterNot { it.id == id } }
+    }
 
-    // --- Zadania ---
-    private fun updateProject(projectId: String, transform: (Project) -> Project) = update { list ->
-        list.map { if (it.id == projectId) transform(it) else it }
+    /** Zmienia projekt lub szablon (zależnie od tego, gdzie jest zapisany). */
+    private fun updateProject(projectId: String, transform: (Project) -> Project) {
+        val store = if (templateStore.contains(projectId)) templateStore else projectStore
+        store.update { list -> list.map { if (it.id == projectId) transform(it) else it } }
+    }
+
+    // --- Szablony ---
+    fun saveTemplate(template: Project) = templateStore.update { list ->
+        if (list.any { it.id == template.id }) list.map { if (it.id == template.id) template else it }
+        else list + template
+    }
+
+    /** Nowy projekt na podstawie szablonu (świeże ID, zadania „do zrobienia”, bez dat i dziennika). */
+    fun createProjectFromTemplate(templateId: String, fields: Project): Project {
+        val t = templates.value.find { it.id == templateId }
+        val p = if (t == null) fields else t.instantiate().copy(
+            name = fields.name, description = fields.description.ifBlank { t.description },
+            colorIndex = fields.colorIndex, status = fields.status, deadline = fields.deadline
+        )
+        update { it + p.copy(journal = listOf(LogEntry(text = if (t != null) "Utworzono z szablonu „${t.name}”" else "Utworzono projekt", auto = true))) }
+        return p
+    }
+
+    /** Zapisuje kopię istniejącego projektu jako nowy szablon. */
+    fun saveProjectAsTemplate(projectId: String, name: String) {
+        val p = projects.value.find { it.id == projectId } ?: return
+        saveTemplate(p.instantiate().copy(name = name, status = ProjectStatus.ACTIVE, deadline = null))
+    }
+
+    /** Biblioteka szablonów procesów (tworzona w razie potrzeby). */
+    private fun processLibrary(): Project =
+        templates.value.find { it.id == Templates.PROCESS_LIBRARY_ID }
+            ?: Project(id = Templates.PROCESS_LIBRARY_ID, name = "Szablony procesów").also { saveTemplate(it) }
+
+    val processLibraryId get() = processLibrary().id
+
+    fun saveProcessAsTemplate(process: Process, name: String) {
+        processLibrary()
+        saveProcess(Templates.PROCESS_LIBRARY_ID, process.copyWithNewIds().copy(name = name))
+    }
+
+    /** Wstawia proces z szablonu do projektu i zwraca jego ID. */
+    fun addProcessFromTemplate(projectId: String, templateProcessId: String?, name: String): String {
+        val tpl = templateProcessId?.let { id -> processLibrary().processes.find { it.id == id } }
+        val p = (tpl?.copyWithNewIds() ?: Process.template(name)).copy(name = name)
+        saveProcess(projectId, p)
+        return p.id
+    }
+
+    /** Przywraca wbudowane szablony (nie usuwa własnych). */
+    fun restoreBuiltInTemplates() {
+        val builtIn = Templates.builtIn()
+        templateStore.update { list ->
+            val lib = list.find { it.id == Templates.PROCESS_LIBRARY_ID }
+            val builtLib = builtIn.first { it.id == Templates.PROCESS_LIBRARY_ID }
+            val mergedLib = (lib ?: builtLib).let { l ->
+                l.copy(processes = l.processes.filterNot { p -> builtLib.processes.any { it.id == p.id } } + builtLib.processes)
+            }
+            val projectsT = list.filterNot { t -> t.id == Templates.PROCESS_LIBRARY_ID || builtIn.any { it.id == t.id } } +
+                builtIn.filter { it.id != Templates.PROCESS_LIBRARY_ID }
+            projectsT + mergedLib
+        }
     }
 
     /** Zmienia zadania i automatycznie dopisuje do dziennika ukończenie zadania. */

@@ -31,7 +31,11 @@ private enum class DetailTab(val label: String) { TASKS("Zadania"), PROCESSES("P
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProjectDetailScreen(project: Project, vm: ProjectViewModel, onBack: () -> Unit, onOpenProcess: (String) -> Unit) {
+fun ProjectDetailScreen(project: Project, vm: ProjectViewModel, onBack: () -> Unit, onOpenProcess: (String) -> Unit, isTemplate: Boolean = false) {
+    val templates by vm.templates.collectAsState()
+    val processTemplates = templates.find { it.id == Templates.PROCESS_LIBRARY_ID }?.processes.orEmpty()
+    val tabs = if (isTemplate) listOf(DetailTab.TASKS, DetailTab.PROCESSES) else DetailTab.entries
+    var saveAsTemplate by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf(DetailTab.TASKS) }
     var editProject by remember { mutableStateOf(false) }
     var taskDialog by remember { mutableStateOf<Task?>(null) }
@@ -53,19 +57,20 @@ fun ProjectDetailScreen(project: Project, vm: ProjectViewModel, onBack: () -> Un
         topBar = {
             Column {
                 TopAppBar(
-                    title = { Text(project.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    title = { Text((if (isTemplate) "Szablon: " else "") + project.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Wstecz") } },
                     actions = {
                         if (tab == DetailTab.PROCESSES) IconButton(onClick = { importBpmn.launch(arrayOf("*/*")) }) {
                             Icon(Icons.Default.FileDownload, "Importuj .bpmn")
                         }
+                        if (!isTemplate) IconButton(onClick = { saveAsTemplate = true }) { Icon(Icons.Default.BookmarkAdd, "Zapisz jako szablon") }
                         IconButton(onClick = { editProject = true }) { Icon(Icons.Default.Edit, "Edytuj projekt") }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = color, titleContentColor = Color.White,
                         navigationIconContentColor = Color.White, actionIconContentColor = Color.White)
                 )
-                TabRow(selectedTabIndex = tab.ordinal) {
-                    DetailTab.entries.forEach { t ->
+                TabRow(selectedTabIndex = tabs.indexOf(tab).coerceAtLeast(0)) {
+                    tabs.forEach { t ->
                         Tab(selected = tab == t, onClick = { tab = t }, text = {
                             Text(when (t) {
                                 DetailTab.TASKS -> "${t.label} (${project.tasks.size})"
@@ -93,7 +98,19 @@ fun ProjectDetailScreen(project: Project, vm: ProjectViewModel, onBack: () -> Un
         }
     }
 
-    if (editProject) ProjectDialog(project, onSave = { vm.saveProject(it); editProject = false }, onDismiss = { editProject = false },
+    if (saveAsTemplate) {
+        var name by remember { mutableStateOf(project.name) }
+        FormDialog("Zapisz jako szablon", name.isNotBlank(), onConfirm = {
+            vm.saveProjectAsTemplate(project.id, name.trim()); saveAsTemplate = false
+            scope.launch { snackbar.showSnackbar("Zapisano szablon „${name.trim()}”") }
+        }, onDismiss = { saveAsTemplate = false }) {
+            OutlinedTextField(name, { name = it }, label = { Text("Nazwa szablonu") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Text("Szablon zachowa zadania (jako „do zrobienia”, bez terminów) i procesy. Dziennik nie jest kopiowany.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    if (editProject) ProjectDialog(project, onSave = { if (isTemplate) vm.saveTemplate(it) else vm.saveProject(it); editProject = false },
+        onDismiss = { editProject = false }, title = if (isTemplate) "Edytuj szablon" else null,
         onDelete = { vm.deleteProject(project.id); editProject = false; onBack() })
     if (newTask) TaskDialog(null, { vm.saveTask(project.id, it); newTask = false }, { newTask = false })
     taskDialog?.let { t ->
@@ -107,13 +124,23 @@ fun ProjectDetailScreen(project: Project, vm: ProjectViewModel, onBack: () -> Un
     }
     if (newProcess) {
         var name by remember { mutableStateOf("") }
+        var tplId by remember { mutableStateOf<String?>(null) }
         FormDialog("Nowy proces", name.isNotBlank(), onConfirm = {
-            val p = Process.template(name.trim())
-            vm.saveProcess(project.id, p); newProcess = false; onOpenProcess(p.id)
+            val id = vm.addProcessFromTemplate(project.id, tplId, name.trim())
+            newProcess = false; onOpenProcess(id)
         }, onDismiss = { newProcess = false }) {
+            if (processTemplates.isNotEmpty()) {
+                Text("Szablon procesu", style = MaterialTheme.typography.labelLarge)
+                TemplatePicker(processTemplates.map { it.id to it.name }, tplId, emptyLabel = "Pusty (Start → krok → Koniec)") { id ->
+                    tplId = id
+                    processTemplates.find { it.id == id }?.let { if (name.isBlank()) name = it.name }
+                }
+                processTemplates.find { it.id == tplId }?.description?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             OutlinedTextField(name, { name = it }, label = { Text("Nazwa procesu") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Text("Proces zacznie się od szablonu Start → krok → Koniec. Możesz też zaimportować plik .bpmn ikoną na pasku.",
-                style = MaterialTheme.typography.bodySmall)
+            Text("Możesz też zaimportować plik .bpmn ikoną na pasku.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
