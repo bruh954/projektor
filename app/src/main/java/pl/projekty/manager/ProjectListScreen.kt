@@ -27,7 +27,7 @@ import java.util.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProjectListScreen(projects: List<Project>, vm: ProjectViewModel, onOpen: (String) -> Unit, onOpenTemplates: () -> Unit) {
+fun ProjectListScreen(projects: List<Project>, vm: ProjectViewModel, onOpen: (String) -> Unit, onOpenTemplates: () -> Unit, onPlanNew: () -> Unit = {}) {
     val templates by vm.templates.collectAsState()
     var editing by remember { mutableStateOf<Project?>(null) }
     var creating by remember { mutableStateOf(false) }
@@ -66,6 +66,7 @@ fun ProjectListScreen(projects: List<Project>, vm: ProjectViewModel, onOpen: (St
             TopAppBar(
                 title = { Text("Moje projekty") },
                 actions = {
+                    IconButton(onClick = onPlanNew) { Icon(Icons.Default.AutoAwesome, "Zaplanuj projekt z kreatorem") }
                     IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "Menu") }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
@@ -264,6 +265,13 @@ private fun ProjectCard(p: Project, onClick: () -> Unit, onEdit: () -> Unit) {
                         Spacer(Modifier.width(4.dp))
                         Text(formatDate(it), style = MaterialTheme.typography.labelMedium,
                             color = if (late) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (p.status == ProjectStatus.ACTIVE && p.tasks.any { it.status != TaskStatus.DONE }) {
+                    val fc = remember(p) { Scheduler.forecast(p) }
+                    Scheduler.describe(fc)?.let {
+                        Text(it, style = MaterialTheme.typography.labelSmall,
+                            color = if ((fc.delayDays ?: 0) > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
                     }
                 }
             }

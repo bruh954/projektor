@@ -17,9 +17,18 @@ fun Process.copyWithNewIds(): Process {
 }
 
 /** Świeża kopia projektu: nowe ID, zadania „do zrobienia”, bez terminów i dziennika. */
-fun Project.instantiate(): Project = copy(
+fun Project.instantiate(): Project {
+    val ids = tasks.associate { it.id to UUID.randomUUID().toString() }
+    return instantiateWith(ids)
+}
+
+private fun Project.instantiateWith(ids: Map<String, String>): Project = copy(
     id = UUID.randomUUID().toString(),
-    tasks = tasks.map { it.copy(id = UUID.randomUUID().toString(), status = TaskStatus.TODO, dueDate = null, createdAt = System.currentTimeMillis()) },
+    tasks = tasks.map {
+        it.copy(id = ids.getValue(it.id), status = TaskStatus.TODO, dueDate = null, completedAt = null,
+            dependsOn = it.dependsOn.mapNotNull { d -> ids[d] }, createdAt = System.currentTimeMillis())
+    },
+    milestones = milestones.map { it.copy(done = false, date = null) },
     processes = processes.map { it.copyWithNewIds() },
     journal = emptyList(),
     deadline = null,
@@ -56,8 +65,14 @@ object Templates {
         return Process(id = id, name = name, description = description, nodes = b.nodes, flows = b.flows)
     }
 
-    private fun tasks(vararg items: Pair<String, Priority>) = items.mapIndexed { i, (t, p) ->
-        Task(id = "tt_$i" + "_" + t.hashCode(), title = t, priority = p)
+    /** Zadania szablonu wykonywane po kolei (każde zależy od poprzedniego), z szacowanym czasem pracy. */
+    private fun tasks(vararg items: Pair<String, Priority>): List<Task> {
+        val ids = items.mapIndexed { i, (t, _) -> "tt_$i" + "_" + t.hashCode() }
+        return items.mapIndexed { i, (t, p) ->
+            Task(id = ids[i], title = t, priority = p,
+                durationDays = when (p) { Priority.HIGH -> 3; Priority.MEDIUM -> 2; Priority.LOW -> 1 },
+                dependsOn = if (i == 0) emptyList() else listOf(ids[i - 1]))
+        }
     }
 
     // ---------- Procesy ----------

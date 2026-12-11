@@ -27,14 +27,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
-private enum class DetailTab(val label: String) { TASKS("Zadania"), PROCESSES("Procesy"), JOURNAL("Dziennik") }
+private enum class DetailTab(val label: String) { TASKS("Zadania"), PLAN("Plan"), PROCESSES("Procesy"), JOURNAL("Dziennik") }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProjectDetailScreen(project: Project, vm: ProjectViewModel, onBack: () -> Unit, onOpenProcess: (String) -> Unit, isTemplate: Boolean = false) {
+fun ProjectDetailScreen(project: Project, vm: ProjectViewModel, onBack: () -> Unit, onOpenProcess: (String) -> Unit, isTemplate: Boolean = false, onPlan: () -> Unit = {}) {
     val templates by vm.templates.collectAsState()
     val processTemplates = templates.find { it.id == Templates.PROCESS_LIBRARY_ID }?.processes.orEmpty()
-    val tabs = if (isTemplate) listOf(DetailTab.TASKS, DetailTab.PROCESSES) else DetailTab.entries
+    val tabs = if (isTemplate) listOf(DetailTab.TASKS, DetailTab.PLAN, DetailTab.PROCESSES) else DetailTab.entries
     var saveAsTemplate by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf(DetailTab.TASKS) }
     var editProject by remember { mutableStateOf(false) }
@@ -75,7 +75,7 @@ fun ProjectDetailScreen(project: Project, vm: ProjectViewModel, onBack: () -> Un
                             Text(when (t) {
                                 DetailTab.TASKS -> "${t.label} (${project.tasks.size})"
                                 DetailTab.PROCESSES -> "${t.label} (${project.processes.size})"
-                                DetailTab.JOURNAL -> t.label
+                                DetailTab.JOURNAL, DetailTab.PLAN -> t.label
                             })
                         })
                     }
@@ -83,8 +83,10 @@ fun ProjectDetailScreen(project: Project, vm: ProjectViewModel, onBack: () -> Un
             }
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = {
-                when (tab) { DetailTab.TASKS -> newTask = true; DetailTab.PROCESSES -> newProcess = true; DetailTab.JOURNAL -> newLog = true }
+            if (tab == DetailTab.PLAN) ExtendedFloatingActionButton(onClick = onPlan, icon = { Icon(Icons.Default.AutoAwesome, null) },
+                text = { Text(if (project.hasPlan) "Kreator planu" else "Zaplanuj z kreatorem") })
+            else FloatingActionButton(onClick = {
+                when (tab) { DetailTab.TASKS -> newTask = true; DetailTab.PROCESSES -> newProcess = true; DetailTab.JOURNAL -> newLog = true; DetailTab.PLAN -> onPlan() }
             }) { Icon(Icons.Default.Add, "Dodaj") }
         },
         snackbarHost = { SnackbarHost(snackbar) }
@@ -92,6 +94,7 @@ fun ProjectDetailScreen(project: Project, vm: ProjectViewModel, onBack: () -> Un
         Box(Modifier.padding(padding).fillMaxSize()) {
             when (tab) {
                 DetailTab.TASKS -> TasksTab(project, vm) { taskDialog = it }
+                DetailTab.PLAN -> PlanTab(project, vm, onPlan) { msg -> scope.launch { snackbar.showSnackbar(msg) } }
                 DetailTab.PROCESSES -> ProcessesTab(project, onOpenProcess)
                 DetailTab.JOURNAL -> JournalTab(project) { logDialog = it }
             }
@@ -112,9 +115,11 @@ fun ProjectDetailScreen(project: Project, vm: ProjectViewModel, onBack: () -> Un
     if (editProject) ProjectDialog(project, onSave = { if (isTemplate) vm.saveTemplate(it) else vm.saveProject(it); editProject = false },
         onDismiss = { editProject = false }, title = if (isTemplate) "Edytuj szablon" else null,
         onDelete = { vm.deleteProject(project.id); editProject = false; onBack() })
-    if (newTask) TaskDialog(null, { vm.saveTask(project.id, it); newTask = false }, { newTask = false })
+    if (newTask) TaskDialog(null, { vm.saveTask(project.id, it); newTask = false }, { newTask = false },
+        others = project.tasks, milestones = project.milestones)
     taskDialog?.let { t ->
         TaskDialog(t, { vm.saveTask(project.id, it); taskDialog = null }, { taskDialog = null },
+            others = project.tasks, milestones = project.milestones,
             onDelete = { vm.deleteTask(project.id, t.id); taskDialog = null })
     }
     if (newLog) LogDialog(null, { vm.saveLogEntry(project.id, it); newLog = false }, { newLog = false })
@@ -160,6 +165,11 @@ private fun TasksTab(project: Project, vm: ProjectViewModel, onEdit: (Task) -> U
             Spacer(Modifier.width(12.dp))
             Text("${(project.progress * 100).toInt()}%", fontWeight = FontWeight.Bold)
         }
+        val fc = remember(project) { Scheduler.forecast(project) }
+        Scheduler.describe(fc)?.let {
+            Text(it, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelMedium,
+                color = if ((fc.delayDays ?: 0) > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+        }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(filter == null, { filter = null }, { Text("Wszystkie") })
             TaskStatus.entries.forEach { s ->
@@ -194,6 +204,8 @@ private fun TaskRow(t: Task, onToggle: (Boolean) -> Unit, onCycle: () -> Unit, o
                     Box(Modifier.size(8.dp).clip(CircleShape).background(priorityColor(t.priority)))
                     Spacer(Modifier.width(4.dp))
                     Text(t.priority.label, style = MaterialTheme.typography.labelSmall)
+                    if (t.durationDays > 1) Text("  ·  ${t.durationDays} d", style = MaterialTheme.typography.labelSmall)
+                    if (t.dependsOn.isNotEmpty()) Text("  ·  ⛓", style = MaterialTheme.typography.labelSmall)
                     t.dueDate?.let {
                         val late = !done && isOverdue(it)
                         Text("  ·  ${formatDate(it)}", style = MaterialTheme.typography.labelSmall,
@@ -208,7 +220,15 @@ private fun TaskRow(t: Task, onToggle: (Boolean) -> Unit, onCycle: () -> Unit, o
 }
 
 @Composable
-fun TaskDialog(initial: Task?, onSave: (Task) -> Unit, onDismiss: () -> Unit, onDelete: (() -> Unit)? = null) {
+@OptIn(ExperimentalLayoutApi::class)
+fun TaskDialog(
+    initial: Task?, onSave: (Task) -> Unit, onDismiss: () -> Unit, onDelete: (() -> Unit)? = null,
+    others: List<Task> = emptyList(), milestones: List<Milestone> = emptyList()
+) {
+    var duration by remember { mutableIntStateOf(initial?.durationDays ?: 1) }
+    var deps by remember { mutableStateOf(initial?.dependsOn?.toSet() ?: emptySet()) }
+    var milestone by remember { mutableStateOf(initial?.milestoneId) }
+    var showDeps by remember { mutableStateOf(initial?.dependsOn?.isNotEmpty() == true) }
     var title by remember { mutableStateOf(initial?.title ?: "") }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
     var status by remember { mutableStateOf(initial?.status ?: TaskStatus.TODO) }
@@ -217,7 +237,8 @@ fun TaskDialog(initial: Task?, onSave: (Task) -> Unit, onDismiss: () -> Unit, on
     FormDialog(
         if (initial == null) "Nowe zadanie" else "Edytuj zadanie", title.isNotBlank(),
         onConfirm = {
-            onSave((initial ?: Task(title = title)).copy(title = title.trim(), notes = notes.trim(), status = status, priority = prio, dueDate = due))
+            onSave((initial ?: Task(title = title)).copy(title = title.trim(), notes = notes.trim(), status = status, priority = prio, dueDate = due,
+                durationDays = duration, dependsOn = deps.toList(), milestoneId = milestone))
         },
         onDismiss = onDismiss, onDelete = onDelete
     ) {
@@ -228,6 +249,116 @@ fun TaskDialog(initial: Task?, onSave: (Task) -> Unit, onDismiss: () -> Unit, on
         ChoiceChips(TaskStatus.entries, status, { it.label }) { status = it }
         Text("Priorytet", style = MaterialTheme.typography.labelLarge)
         ChoiceChips(Priority.entries, prio, { it.label }) { prio = it }
+        Text("Czas pracy (dni robocze)", style = MaterialTheme.typography.labelLarge)
+        NumberPicker(duration, 1..60) { duration = it }
+        if (milestones.isNotEmpty()) {
+            Text("Etap", style = MaterialTheme.typography.labelLarge)
+            TemplatePicker(milestones.map { it.id to it.name }, milestone, emptyLabel = "— bez etapu —") { milestone = it }
+        }
+        val candidates = others.filter { it.id != initial?.id }
+        if (candidates.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { showDeps = !showDeps }) {
+                Text("Zależy od (${deps.size})", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                Icon(if (showDeps) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
+            }
+            if (showDeps) {
+                Text("Zadanie zacznie się po zakończeniu zaznaczonych. Gdy one się opóźnią lub przyspieszą, termin przeliczy się sam.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    candidates.forEach { o ->
+                        FilterChip(o.id in deps, { deps = if (o.id in deps) deps - o.id else deps + o.id },
+                            { Text(o.title, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ---------------- Plan ---------------- */
+
+@Composable
+private fun PlanTab(project: Project, vm: ProjectViewModel, onPlan: () -> Unit, toast: (String) -> Unit) {
+    val f = remember(project) { Scheduler.forecast(project) }
+    LazyColumn(contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            ElevatedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Kiedy skończę?", style = MaterialTheme.typography.titleMedium)
+                    val d = f.delayDays
+                    Text(f.end?.let { formatDate(it) } ?: "— (brak zadań)", style = MaterialTheme.typography.headlineSmall,
+                        color = when { d == null -> MaterialTheme.colorScheme.onSurface; d > 0 -> MaterialTheme.colorScheme.error; else -> Color(0xFF2E7D32) })
+                    project.deadline?.let { dl ->
+                        Text("Termin: ${formatDate(dl)}" + when {
+                            d == null -> ""
+                            d > 0 -> " – opóźnienie ${dni(d)}"
+                            d < 0 -> " – zapas ${dni(-d)}"
+                            else -> " – dokładnie w terminie"
+                        }, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    f.velocityEnd?.let { Text("Wg dotychczasowego tempa pracy: ${formatDate(it)}", style = MaterialTheme.typography.bodySmall) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Przeliczaj terminy automatycznie", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Switch(project.autoShift, { vm.setAutoShift(project.id, it) })
+                    }
+                    Text("Zadania z zależnościami (⛓) przesuwają się same, gdy poprzednie się opóźnią lub skończą wcześniej.",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (project.tasks.any { it.status != TaskStatus.DONE && it.dueDate == null }) TextButton(onClick = {
+                        val n = vm.autoScheduleProject(project.id); toast(if (n > 0) "Zaplanowano terminy: ${zadan(n)}" else "Nie było czego planować")
+                    }) { Text("Rozplanuj zadania bez terminu") }
+                }
+            }
+        }
+        val critical = project.tasks.filter { it.id in f.critical }.sortedBy { f.finish[it.id] }
+        if (critical.isNotEmpty()) item {
+            Column {
+                Text("Ścieżka krytyczna", style = MaterialTheme.typography.titleSmall)
+                Text("Te zadania wyznaczają koniec projektu – ich opóźnienie przesuwa wszystko.", style = MaterialTheme.typography.labelSmall)
+                critical.forEach { t -> Text("• ${t.title} – ${f.finish[t.id]?.let { formatDate(it) } ?: "—"}", style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Cel", style = MaterialTheme.typography.titleSmall)
+                Text(project.goal.ifBlank { "Nie określono – uzupełnij w kreatorze." }, style = MaterialTheme.typography.bodyMedium)
+                if (project.successCriteria.isNotBlank()) {
+                    Text("Kryteria sukcesu", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                    Text(project.successCriteria, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        if (project.milestones.isNotEmpty()) {
+            item { Text("Kamienie milowe", style = MaterialTheme.typography.titleSmall) }
+            items(project.milestones, key = { "m" + it.id }) { m ->
+                val fe = f.milestoneEnd[m.id]
+                val open = project.tasks.count { it.milestoneId == m.id && it.status != TaskStatus.DONE }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(m.done, { vm.setMilestoneDone(project.id, m.id, it) })
+                    Column(Modifier.weight(1f)) {
+                        Text(m.name, textDecoration = if (m.done) TextDecoration.LineThrough else null)
+                        Text(buildString {
+                            m.date?.let { append("plan ${formatDate(it)}") }
+                            if (!m.done && fe != null) { if (isNotEmpty()) append(" · "); append("prognoza ${formatDate(fe)}") }
+                            if (open > 0) { if (isNotEmpty()) append(" · "); append("otwarte: $open") }
+                        }, style = MaterialTheme.typography.labelSmall,
+                            color = if (!m.done && fe != null && m.date != null && fe > m.date) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        if (project.risks.isNotEmpty()) {
+            item { Text("Ryzyka", style = MaterialTheme.typography.titleSmall) }
+            items(project.risks, key = { "r" + it.id }) { r ->
+                Column {
+                    Text("${when (r.level) { RiskLevel.HIGH -> "🔴"; RiskLevel.MEDIUM -> "🟠"; RiskLevel.LOW -> "🟢" }} ${r.text}")
+                    if (r.mitigation.isNotBlank()) Text("→ ${r.mitigation}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        if (project.stakeholders.isNotEmpty()) {
+            item { Text("Ludzie", style = MaterialTheme.typography.titleSmall) }
+            items(project.stakeholders) { s -> Text("👤 ${s.name}" + if (s.role.isNotBlank()) " – ${s.role}" else "", style = MaterialTheme.typography.bodyMedium) }
+        }
     }
 }
 

@@ -3,6 +3,11 @@
 Natywna aplikacja (Kotlin + Jetpack Compose), działa offline, dane trzymane lokalnie na telefonie.
 
 ## Funkcje
+- **Asystent kierownika projektu** (zakładka startowa): lista „Na dziś”, podpowiedzi (zaległości, zagrożone terminy, braki w planie, brak aktywności, przegląd tygodnia), prognozy końca projektów.
+- **Kreator planowania krok po kroku**: cel i kryteria sukcesu → etapy (kamienie milowe) → zadania z czasem trwania → ryzyka (działania zapobiegawcze jako zadania) → ludzie → harmonogram (po kolei / rozłożony) → podsumowanie z listą kontrolną.
+- **Harmonogram i prognoza końca**: zależności między zadaniami, czas trwania w dniach roboczych, automatyczne przeliczanie terminów przy opóźnieniu lub przyspieszeniu, ścieżka krytyczna, prognoza wg tempa pracy.
+- **Przypomnienia**: codzienne podsumowanie o wybranej godzinie (zadania na dziś, zaległości, kamienie milowe) oraz **nawyki** (np. nauka języka) z własną godziną, serią 🔥 i informacją, o ile dni przesunie się cel, jeśli dziś odpuścisz.
+- **Przegląd zaległości**: zadanie po zadaniu – zrobione / dziś / jutro / za tydzień / inna data / usuń.
 - **Wiele projektów** – kolor, opis, termin, status (aktywny / wstrzymany / zakończony), pasek postępu, podsumowanie (otwarte zadania, po terminie).
 - **Zadania** – status (Do zrobienia / W toku / Zrobione), priorytet, termin, notatki, filtrowanie.
 - **Procesy w logice BPMN** – w każdym projekcie dowolna liczba procesów:

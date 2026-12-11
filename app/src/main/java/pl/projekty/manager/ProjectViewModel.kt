@@ -65,6 +65,100 @@ class ProjectViewModel(app: Application) : AndroidViewModel(app) {
         store.update { list -> list.map { if (it.id == projectId) transform(it) else it } }
     }
 
+    // --- Asystent ---
+    val prefs = AssistantPrefs(app)
+    private val _lastReview = MutableStateFlow(prefs.lastReview)
+    val lastReview: StateFlow<Long> = _lastReview.asStateFlow()
+    private val _reminders = MutableStateFlow(prefs.remindersEnabled to prefs.reminderHour)
+    /** (włączone, godzina) */
+    val reminders: StateFlow<Pair<Boolean, Int>> = _reminders.asStateFlow()
+    private val _snoozeTick = MutableStateFlow(0)
+    val snoozeTick: StateFlow<Int> = _snoozeTick.asStateFlow()
+
+    fun setReminders(enabled: Boolean, hour: Int) {
+        prefs.remindersEnabled = enabled; prefs.reminderHour = hour
+        _reminders.value = enabled to hour
+        Reminders.schedule(getApplication())
+    }
+
+    fun finishReview() { prefs.lastReview = System.currentTimeMillis(); _lastReview.value = prefs.lastReview }
+
+    fun snoozeInsight(key: String, days: Int = 3) { prefs.snooze(key, days); _snoozeTick.value++ }
+
+    /** Zmiana terminu zadania (null = bez terminu) z wpisem do dziennika. */
+    fun rescheduleTask(projectId: String, taskId: String, newDate: Long?) = updateProject(projectId) { p ->
+        val t = p.tasks.find { it.id == taskId } ?: return@updateProject p
+        p.copy(
+            tasks = p.tasks.map { if (it.id == taskId) it.copy(dueDate = newDate) else it },
+            journal = p.journal + LogEntry(text = "Przesunięto „${t.title}” " + (newDate?.let { "na ${formatDate(it)}" } ?: "– bez terminu"), auto = true)
+        )
+    }
+
+    /** Automatyczne rozplanowanie terminów zadań bez daty. Zwraca liczbę zaplanowanych zadań. */
+    fun autoScheduleProject(projectId: String): Int {
+        var n = 0
+        updateProject(projectId) { p ->
+            val newTasks = Assistant.autoSchedule(p.tasks, p.milestones, p.deadline, overwrite = false)
+            n = newTasks.zip(p.tasks).count { (a, b) -> a.dueDate != b.dueDate }
+            p.copy(tasks = newTasks, journal = if (n > 0) p.journal + LogEntry(text = "Asystent rozplanował terminy: ${zadan(n)}", auto = true) else p.journal)
+        }
+        return n
+    }
+
+    fun setMilestoneDone(projectId: String, milestoneId: String, done: Boolean) = updateProject(projectId) { p ->
+        val m = p.milestones.find { it.id == milestoneId } ?: return@updateProject p
+        p.copy(
+            milestones = p.milestones.map { if (it.id == milestoneId) it.copy(done = done) else it },
+            journal = if (done) p.journal + LogEntry(text = "Osiągnięto kamień milowy: ${m.name}", auto = true) else p.journal
+        )
+    }
+
+    /** Zapis wyniku kreatora planowania – nowy projekt albo aktualizacja istniejącego (lub szablonu). */
+    fun savePlan(project: Project, isNew: Boolean) {
+        val entry = LogEntry(text = if (isNew) "Projekt zaplanowany w kreatorze" else "Zaktualizowano plan projektu (kreator)", auto = true)
+        when {
+            isNew -> update { it + Scheduler.reflow(project.copy(journal = project.journal + entry)).first }
+            templateStore.contains(project.id) -> saveTemplate(project)
+            else -> updateProject(project.id) { old -> withReflow(old, project.copy(journal = project.journal + entry)) }
+        }
+    }
+
+    // --- Nawyki i przypomnienia ---
+    private val _habits = MutableStateFlow(HabitStore.load(app))
+    val habits: StateFlow<List<Habit>> = _habits.asStateFlow()
+
+    private fun updateHabits(transform: (List<Habit>) -> List<Habit>) {
+        val list = transform(_habits.value)
+        _habits.value = list
+        HabitStore.save(getApplication(), list)
+        HabitStore.scheduleAll(getApplication(), list)
+    }
+
+    fun saveHabit(h: Habit) = updateHabits { list ->
+        if (list.any { it.id == h.id }) list.map { if (it.id == h.id) h else it } else list + h
+    }
+
+    fun deleteHabit(id: String) {
+        HabitStore.cancel(getApplication(), id)
+        updateHabits { list -> list.filterNot { it.id == id } }
+    }
+
+    /** Odhacza (lub cofa) dzisiejszą sesję; przy osiągnięciu celu – wpis w dzienniku projektu. */
+    fun toggleHabitToday(id: String) {
+        val today = startOfDay(System.currentTimeMillis())
+        var reached: Habit? = null
+        updateHabits { list ->
+            list.map { h ->
+                if (h.id != id) h
+                else if (today in h.done) h.copy(done = h.done - today)
+                else h.copy(done = h.done + today).also { if (it.target > 0 && it.done.size == it.target) reached = it }
+            }
+        }
+        reached?.let { h ->
+            h.projectId?.let { pid -> saveLogEntry(pid, LogEntry(auto = true, text = "🎉 Osiągnięto cel nawyku „${h.name}”: ${h.goalName.ifBlank { "${h.target} sesji" }}")) }
+        }
+    }
+
     // --- Szablony ---
     fun saveTemplate(template: Project) = templateStore.update { list ->
         if (list.any { it.id == template.id }) list.map { if (it.id == template.id) template else it }
@@ -123,18 +217,63 @@ class ProjectViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Zmienia zadania i automatycznie dopisuje do dziennika ukończenie zadania. */
+    /**
+     * Zmienia zadania: zapisuje datę ukończenia, dopisuje do dziennika,
+     * przelicza terminy zadań zależnych i odnotowuje zmianę prognozy końca projektu.
+     */
     private fun updateTasks(projectId: String, transform: (List<Task>) -> List<Task>) =
         updateProject(projectId) { p ->
-            val newTasks = transform(p.tasks)
-            val newlyDone = newTasks.filter { t ->
-                t.status == TaskStatus.DONE && p.tasks.find { it.id == t.id }?.status != TaskStatus.DONE
+            val now = System.currentTimeMillis()
+            val before = p.tasks.associateBy { it.id }
+            val newTasks = transform(p.tasks).map { t ->
+                val wasDone = before[t.id]?.status == TaskStatus.DONE
+                when {
+                    t.status == TaskStatus.DONE && !wasDone -> t.copy(completedAt = now)
+                    t.status != TaskStatus.DONE && t.completedAt != null -> t.copy(completedAt = null)
+                    else -> t
+                }
             }
-            p.copy(
-                tasks = newTasks,
-                journal = p.journal + newlyDone.map { LogEntry(text = "Ukończono zadanie: ${it.title}", auto = true) }
-            )
+            val newlyDone = newTasks.filter { t -> t.status == TaskStatus.DONE && before[t.id]?.status != TaskStatus.DONE }
+            val doneLog = newlyDone.map { t ->
+                val late = t.dueDate?.let { daysBetween(it, now) } ?: 0
+                LogEntry(text = "Ukończono zadanie: ${t.title}" + when {
+                    late > 0 -> " (${dni(late)} po terminie)"
+                    late < 0 -> " (${dni(-late)} przed terminem)"
+                    else -> ""
+                }, auto = true)
+            }
+            withReflow(p, p.copy(tasks = newTasks, journal = p.journal + doneLog))
         }
+
+    /** Przelicza harmonogram i dopisuje do dziennika, jeśli zmieniła się prognoza końca. */
+    private fun withReflow(old: Project, updated: Project): Project {
+        val (re, changed) = Scheduler.reflow(updated)
+        val oldEnd = Scheduler.forecast(old).end
+        val newEnd = Scheduler.forecast(re).end
+        return if (changed > 0 && oldEnd != null && newEnd != null && oldEnd != newEnd) {
+            val diff = daysBetween(oldEnd, newEnd)
+            re.copy(journal = re.journal + LogEntry(auto = true, text =
+                "Przeliczono harmonogram (${zadan(changed)}): koniec projektu ${formatDate(oldEnd)} → ${formatDate(newEnd)} " +
+                    if (diff > 0) "(opóźnienie ${dni(diff)})" else "(przyspieszenie ${dni(-diff)})"))
+        } else re
+    }
+
+    /** Codzienne przeliczenie: zaległe zadania przesuwają zadania od nich zależne. */
+    private fun reflowAll() {
+        projectStore.update { list ->
+            list.map { p -> if (p.status == ProjectStatus.ACTIVE) withReflow(p, p) else p }
+        }
+    }
+
+    init { reflowAll() }
+
+    /** Prognozy wszystkich projektów (przeliczane przy każdej zmianie). */
+    fun forecast(p: Project): Forecast = Scheduler.forecast(p)
+
+    fun setAutoShift(projectId: String, on: Boolean) = updateProject(projectId) { p ->
+        val n = p.copy(autoShift = on)
+        if (on) withReflow(p, n) else n
+    }
 
     fun saveTask(projectId: String, task: Task) = updateTasks(projectId) { tasks ->
         if (tasks.any { it.id == task.id }) tasks.map { if (it.id == task.id) task else it }
