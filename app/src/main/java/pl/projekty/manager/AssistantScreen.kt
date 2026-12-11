@@ -114,10 +114,7 @@ fun AssistantScreen(
             items(focus.take(10), key = { "f_" + it.task.id }) { f ->
                 Card(Modifier.fillMaxWidth().clickable { onOpenProject(f.project.id) }) {
                     Row(Modifier.padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(false, onCheckedChange = {
-                            vm.setTaskDone(f.project.id, f.task.id, true)
-                            scope.launch { snackbar.showSnackbar("Zrobione: ${f.task.title}") }
-                        })
+                        Checkbox(false, onCheckedChange = { vm.setTaskDone(f.project.id, f.task.id, true) })
                         Column(Modifier.weight(1f)) {
                             Text(f.task.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -186,6 +183,7 @@ fun AssistantScreen(
         onSave = { en, hr -> vm.setReminders(en, hr); settings = false; if (en) askPermIfNeeded(hasPerm, vm, permLauncher) },
         onTest = {
             val shown = Reminders.showDigest(context, force = true)
+            Reminders.milestoneReminders(context)
             if (!shown) scope.launch { snackbar.showSnackbar("Brak zgody na powiadomienia") }
         },
         onDismiss = { settings = false }

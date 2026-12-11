@@ -105,12 +105,16 @@ class ProjectViewModel(app: Application) : AndroidViewModel(app) {
         return n
     }
 
-    fun setMilestoneDone(projectId: String, milestoneId: String, done: Boolean) = updateProject(projectId) { p ->
-        val m = p.milestones.find { it.id == milestoneId } ?: return@updateProject p
-        p.copy(
-            milestones = p.milestones.map { if (it.id == milestoneId) it.copy(done = done) else it },
-            journal = if (done) p.journal + LogEntry(text = "Osiągnięto kamień milowy: ${m.name}", auto = true) else p.journal
-        )
+    fun setMilestoneDone(projectId: String, milestoneId: String, done: Boolean) {
+        var result: Project? = null
+        updateProject(projectId) { p ->
+            val m = p.milestones.find { it.id == milestoneId } ?: return@updateProject p
+            p.copy(
+                milestones = p.milestones.map { if (it.id == milestoneId) it.copy(done = done) else it },
+                journal = if (done) p.journal + LogEntry(text = "🎉 Osiągnięto kamień milowy: ${m.name}", auto = true) else p.journal
+            ).also { result = it }
+        }
+        if (done) result?.let { p -> p.milestones.find { it.id == milestoneId }?.let { _celebration.value = Morale.milestoneReached(p, it) } }
     }
 
     /** Zapis wyniku kreatora planowania – nowy projekt albo aktualizacja istniejącego (lub szablonu). */
@@ -221,7 +225,8 @@ class ProjectViewModel(app: Application) : AndroidViewModel(app) {
      * Zmienia zadania: zapisuje datę ukończenia, dopisuje do dziennika,
      * przelicza terminy zadań zależnych i odnotowuje zmianę prognozy końca projektu.
      */
-    private fun updateTasks(projectId: String, transform: (List<Task>) -> List<Task>) =
+    private fun updateTasks(projectId: String, transform: (List<Task>) -> List<Task>) {
+        var events: Triple<Project, List<Task>, Set<String>>? = null
         updateProject(projectId) { p ->
             val now = System.currentTimeMillis()
             val before = p.tasks.associateBy { it.id }
@@ -242,8 +247,43 @@ class ProjectViewModel(app: Application) : AndroidViewModel(app) {
                     else -> ""
                 }, auto = true)
             }
-            withReflow(p, p.copy(tasks = newTasks, journal = p.journal + doneLog))
+            // etapy, których wszystkie zadania są teraz zrobione → kamień milowy osiągnięty
+            val reached = p.milestones.filter { m ->
+                !m.done && newTasks.any { it.milestoneId == m.id } &&
+                    newTasks.filter { it.milestoneId == m.id }.all { it.status == TaskStatus.DONE } &&
+                    p.tasks.filter { it.milestoneId == m.id }.any { it.status != TaskStatus.DONE }
+            }.map { it.id }.toSet()
+            val msLog = p.milestones.filter { it.id in reached }.map { LogEntry(text = "🎉 Osiągnięto kamień milowy: ${it.name}", auto = true) }
+            val updated = withReflow(p, p.copy(
+                tasks = newTasks,
+                milestones = p.milestones.map { if (it.id in reached) it.copy(done = true) else it },
+                journal = p.journal + doneLog + msLog
+            ))
+            events = Triple(updated, newlyDone, reached)
+            updated
         }
+        events?.let { (p, done, reached) -> celebrate(p, done, reached) }
+    }
+
+    // --- Morale ---
+    private val _celebration = MutableStateFlow<Celebration?>(null)
+    /** Okno gratulacji do pokazania (kamień milowy, koniec projektu). */
+    val celebration: StateFlow<Celebration?> = _celebration.asStateFlow()
+    private val _cheer = MutableStateFlow<String?>(null)
+    /** Krótka pochwała po zakończeniu zadania. */
+    val cheer: StateFlow<String?> = _cheer.asStateFlow()
+
+    fun dismissCelebration() { _celebration.value = null }
+    fun cheerShown() { _cheer.value = null }
+
+    private fun celebrate(p: Project, newlyDone: List<Task>, reached: Set<String>) {
+        if (newlyDone.isEmpty() || templateStore.contains(p.id)) return
+        val big = when {
+            p.tasks.isNotEmpty() && p.tasks.all { it.status == TaskStatus.DONE } -> Morale.projectDone(p)
+            else -> p.milestones.firstOrNull { it.id in reached }?.let { Morale.milestoneReached(p, it) }
+        }
+        if (big != null) _celebration.value = big else _cheer.value = Morale.cheerTask(p, newlyDone.last())
+    }
 
     /** Przelicza harmonogram i dopisuje do dziennika, jeśli zmieniła się prognoza końca. */
     private fun withReflow(old: Project, updated: Project): Project {

@@ -1,6 +1,13 @@
 package pl.projekty.manager
 
 import android.content.Intent
+import android.widget.Toast
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -84,6 +91,28 @@ fun App(vm: ProjectViewModel = viewModel(), openAssistant: Int = 0) {
 
     fun closeProject() {
         openProjectId = null; openProcessId = null
+    }
+
+    // --- morale: pochwały po zadaniach i gratulacje po kamieniach milowych ---
+    val celebration by vm.celebration.collectAsState()
+    val cheer by vm.cheer.collectAsState()
+    val ctx = LocalContext.current
+    LaunchedEffect(cheer) {
+        cheer?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show(); vm.cheerShown() }
+    }
+    celebration?.let { c ->
+        val proj = projects.find { it.id == c.projectId }
+        AlertDialog(
+            onDismissRequest = { vm.dismissCelebration() },
+            icon = { Text(c.emoji, fontSize = 48.sp) },
+            title = { Text(c.title, textAlign = TextAlign.Center) },
+            text = { Text(c.text, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) },
+            confirmButton = { TextButton(onClick = { vm.dismissCelebration() }) { Text("Dalej! 💪") } },
+            dismissButton = {
+                if (proj != null && proj.tasks.isNotEmpty() && proj.tasks.all { it.status == TaskStatus.DONE } && proj.status != ProjectStatus.FINISHED)
+                    TextButton(onClick = { vm.saveProject(proj.copy(status = ProjectStatus.FINISHED)); vm.dismissCelebration() }) { Text("Zamknij projekt") }
+            }
+        )
     }
 
     when {

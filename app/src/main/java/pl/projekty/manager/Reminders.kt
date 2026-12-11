@@ -89,6 +89,44 @@ object Reminders {
         (0 until arr.length()).map { Project.fromJson(arr.getJSONObject(it)) }
     }.getOrDefault(emptyList())
 
+    /**
+     * Osobne powiadomienia o kamieniach milowych: 3 dni przed, dzień przed, w dniu,
+     * a gdy kamień się spóźnia – co 3 dni (maks. przez 2 tygodnie). Zwraca liczbę powiadomień.
+     */
+    @SuppressLint("MissingPermission")
+    fun milestoneReminders(context: Context, now: Long = System.currentTimeMillis()): Int {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return 0
+        ensureChannel(context)
+        val today = startOfDay(now)
+        var n = 0
+        for (p in loadProjects(context).filter { it.status == ProjectStatus.ACTIVE }) {
+            val fc by lazy { Scheduler.forecast(p, now) }
+            for (m in p.milestones.filter { !it.done }) {
+                val date = m.date ?: fc.milestoneEnd[m.id] ?: continue
+                val left = daysBetween(today, date)
+                val remind = left in setOf(3, 1, 0) || (left < 0 && left >= -14 && (-left == 1 || -left % 3 == 0))
+                if (!remind) continue
+                val (title, text) = Morale.milestoneReminder(p, m, left)
+                val intent = Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    .putExtra(EXTRA_OPEN_ASSISTANT, true)
+                val pi = PendingIntent.getActivity(context, m.id.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                val notif = NotificationCompat.Builder(context, CHANNEL)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle(title)
+                    .setContentText(text.lineSequence().lastOrNull() ?: "")
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .build()
+                NotificationManagerCompat.from(context).notify(("ms" + m.id).hashCode(), notif)
+                n++
+            }
+        }
+        return n
+    }
+
     /** Pokazuje podsumowanie; zwraca false, gdy nie było o czym przypominać. */
     @SuppressLint("MissingPermission")
     fun showDigest(context: Context, force: Boolean = false): Boolean {
@@ -117,7 +155,10 @@ object Reminders {
 
 class DigestWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        if (AssistantPrefs(applicationContext).remindersEnabled) Reminders.showDigest(applicationContext)
+        if (AssistantPrefs(applicationContext).remindersEnabled) {
+            Reminders.showDigest(applicationContext)
+            Reminders.milestoneReminders(applicationContext)
+        }
         return Result.success()
     }
 }
