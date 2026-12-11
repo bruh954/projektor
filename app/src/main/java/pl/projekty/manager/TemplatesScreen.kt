@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun TemplatesScreen(
     vm: ProjectViewModel,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     onEditProjectTemplate: (String) -> Unit,
     onEditProcessTemplate: (String) -> Unit,
     onOpenProject: (String) -> Unit,
@@ -51,7 +51,7 @@ fun TemplatesScreen(
             Column {
                 TopAppBar(
                     title = { Text("Szablony") },
-                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Wstecz") } },
+                    navigationIcon = { if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Wstecz") } },
                     actions = {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
                         DropdownMenu(menu, { menu = false }) {

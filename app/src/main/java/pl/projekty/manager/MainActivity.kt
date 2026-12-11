@@ -6,7 +6,20 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.*
@@ -67,21 +80,42 @@ fun App(vm: ProjectViewModel = viewModel()) {
                 isTemplate = openTemplate != null
             )
         }
-        showTemplates -> {
+        else -> MainTabs(showTemplates, onSelect = { showTemplates = it }) {
+            if (showTemplates) {
             BackHandler { showTemplates = false }
             TemplatesScreen(
                 vm = vm,
-                onBack = { showTemplates = false },
+                onBack = null,
                 onEditProjectTemplate = { openProjectId = it; openProcessId = null },
                 onEditProcessTemplate = { openProjectId = Templates.PROCESS_LIBRARY_ID; openProcessId = it },
                 onOpenProject = { showTemplates = false; openProjectId = it; openProcessId = null },
                 onOpenProcess = { pid, id -> showTemplates = false; openProjectId = pid; openProcessId = id }
             )
+            } else ProjectListScreen(
+                projects = projects, vm = vm,
+                onOpen = { openProjectId = it; openProcessId = null },
+                onOpenTemplates = { showTemplates = true }
+            )
         }
-        else -> ProjectListScreen(
-            projects = projects, vm = vm,
-            onOpen = { openProjectId = it; openProcessId = null },
-            onOpenTemplates = { showTemplates = true }
-        )
+    }
+}
+
+/** Ekran główny z dolnym paskiem: Projekty | Szablony. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MainTabs(templatesSelected: Boolean, onSelect: (Boolean) -> Unit, content: @Composable () -> Unit) {
+    Scaffold(
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = !templatesSelected, onClick = { onSelect(false) },
+                    icon = { Icon(Icons.Default.Folder, null) }, label = { Text("Projekty") })
+                NavigationBarItem(
+                    selected = templatesSelected, onClick = { onSelect(true) },
+                    icon = { Icon(Icons.Default.Dashboard, null) }, label = { Text("Szablony") })
+            }
+        }
+    ) { padding ->
+        Box(Modifier.padding(padding).consumeWindowInsets(padding)) { content() }
     }
 }
