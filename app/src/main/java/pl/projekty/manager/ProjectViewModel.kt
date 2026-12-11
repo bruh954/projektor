@@ -169,7 +169,7 @@ class ProjectViewModel(app: Application) : AndroidViewModel(app) {
     private val resolver get() = getApplication<Application>().contentResolver
 
     fun exportTo(uri: Uri, csv: Boolean): Result<Int> = runCatching {
-        val list = _projects.value
+        val list = projects.value
         val text = if (csv) DataTransfer.toCsv(list) else DataTransfer.toJson(list)
         resolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray(Charsets.UTF_8)) }
         if (csv) list.sumOf { it.tasks.size } else list.size
