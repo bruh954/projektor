@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -47,6 +48,14 @@ fun ProjectListScreen(projects: List<Project>, vm: ProjectViewModel, onOpen: (St
         uri ?: return@rememberLauncherForActivityResult
         vm.exportTo(uri, csv = false).fold({ toast("Wyeksportowano $it projektów") }, { toast("Błąd eksportu: ${it.message}") })
     }
+    var dziennikDialog by remember { mutableStateOf(false) }
+    var dziennikSel by remember { mutableStateOf(setOf<String>()) }
+    var dziennikDone by remember { mutableStateOf(false) }
+    val exportDziennik = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        vm.exportToDziennik(uri, dziennikSel, dziennikDone)
+            .fold({ toast("Wyeksportowano $it zadań do pliku dla Dziennika") }, { toast("Błąd eksportu: ${it.message}") })
+    }
     val exportCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         vm.exportTo(uri, csv = true).fold({ toast("Wyeksportowano $it zadań") }, { toast("Błąd eksportu: ${it.message}") })
@@ -74,6 +83,14 @@ fun ProjectListScreen(projects: List<Project>, vm: ProjectViewModel, onOpen: (St
                             text = { Text("Eksportuj zadania (CSV)") },
                             leadingIcon = { Icon(Icons.Default.TableChart, null) },
                             onClick = { menuOpen = false; exportCsv.launch("zadania-$stamp.csv") })
+                        DropdownMenuItem(
+                            text = { Text("Eksport do Dziennika") },
+                            leadingIcon = { Icon(Icons.Default.EventNote, null) },
+                            onClick = {
+                                menuOpen = false
+                                dziennikSel = projects.filter { it.status == ProjectStatus.ACTIVE }.map { it.id }.toSet()
+                                dziennikDialog = true
+                            })
                         DropdownMenuItem(
                             text = { Text("Szablony projektów i procesów") },
                             leadingIcon = { Icon(Icons.Default.Dashboard, null) },
@@ -150,6 +167,39 @@ fun ProjectListScreen(projects: List<Project>, vm: ProjectViewModel, onOpen: (St
         )
     }
     if (showHelp) CsvHelpDialog { showHelp = false }
+    if (dziennikDialog) AlertDialog(
+        onDismissRequest = { dziennikDialog = false },
+        title = { Text("Eksport do Dziennika") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Zadania trafią do pliku, który wczytasz w aplikacji Dziennik. Zadania z terminem – na właściwy dzień tygodnia, " +
+                    "bez terminu – do miesiąca (terminu projektu lub bieżącego). Ręczne wpisy z dzienników projektów też są w pliku.",
+                    style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(8.dp))
+                if (projects.isEmpty()) Text("Brak projektów.")
+                projects.forEach { p ->
+                    Row(Modifier.fillMaxWidth().clickable {
+                        dziennikSel = if (p.id in dziennikSel) dziennikSel - p.id else dziennikSel + p.id
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(p.id in dziennikSel, null)
+                        Text("${p.name} (${p.tasks.count { dziennikDone || it.status != TaskStatus.DONE }})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                Row(Modifier.fillMaxWidth().clickable { dziennikDone = !dziennikDone }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(dziennikDone, null)
+                    Text("Uwzględnij zadania zrobione")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = dziennikSel.isNotEmpty(), onClick = {
+                dziennikDialog = false
+                exportDziennik.launch("projekty-dziennik-$stamp.json")
+            }) { Text("Eksportuj") }
+        },
+        dismissButton = { TextButton(onClick = { dziennikDialog = false }) { Text("Anuluj") } }
+    )
 }
 
 @Composable

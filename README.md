@@ -19,7 +19,9 @@ Natywna aplikacja (Kotlin + Jetpack Compose), działa offline, dane trzymane lok
 - **Import / eksport danych**
   - JSON – pełna kopia zapasowa (przeniesienie na inny telefon),
   - CSV – import zadań z Excela / Arkuszy Google (`projekt;zadanie;status;priorytet;termin;notatki`),
-  - `.bpmn` z menu głównego tworzy nowy projekt z procesem.
+  - `.bpmn` z menu głównego tworzy nowy projekt z procesem,
+  - **Eksport do Dziennika** (aplikacja kalendarz-nas) – plik `format: "projekty-do-dziennika"` z zadaniami w formacie Dziennika
+    (`scope` w/m, `key` = niedziela tygodnia RRRR-MM-DD lub miesiąc RRRR-MM, `day` 0–6 = nd–sob, ID `pm_…`) oraz ręcznymi wpisami dziennika projektu (`notes`).
 
 Przykładowe pliki do importu: [`przyklady/`](przyklady).
 

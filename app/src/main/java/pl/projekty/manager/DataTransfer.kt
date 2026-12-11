@@ -36,6 +36,60 @@ object DataTransfer {
         }
     }
 
+    // ---------------- Dziennik (kalendarz-nas) ----------------
+
+    const val DZIENNIK_FORMAT = "projekty-do-dziennika"
+
+    /**
+     * Eksport zadań w formacie zadań aplikacji Dziennik (kalendarz-nas):
+     *  - zadanie z terminem  -> scope "w", key = niedziela rozpoczynająca tydzień (RRRR-MM-DD), day = 0..6 (0 = niedziela)
+     *  - zadanie bez terminu -> scope "m", key = miesiąc terminu projektu lub bieżący (RRRR-MM), day = null
+     * ID mają postać "pm_<id zadania>", więc ponowny import może zaktualizować te same zadania zamiast je dublować.
+     * Ręczne wpisy z dziennika projektu trafiają do listy "notes" (data + tekst).
+     */
+    fun toDziennik(projects: List<Project>, includeDone: Boolean): String {
+        val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val monFmt = SimpleDateFormat("yyyy-MM", Locale.US)
+        val tasks = JSONArray()
+        val notes = JSONArray()
+        for (p in projects) {
+            for (t in p.tasks) {
+                if (!includeDone && t.status == TaskStatus.DONE) continue
+                val o = JSONObject()
+                    .put("id", "pm_" + t.id)
+                    .put("text", "[${p.name}] ${t.title}")
+                    .put("done", t.status == TaskStatus.DONE)
+                    .put("src", "projekty")
+                    .put("project", p.name)
+                    .put("priority", t.priority.name.lowercase())
+                    .put("status", t.status.label)
+                if (t.notes.isNotBlank()) o.put("note", t.notes)
+                val due = t.dueDate
+                if (due != null) {
+                    val c = java.util.Calendar.getInstance().apply { timeInMillis = due }
+                    val dow = c.get(java.util.Calendar.DAY_OF_WEEK) - java.util.Calendar.SUNDAY // 0 = niedziela
+                    val sunday = (c.clone() as java.util.Calendar).apply { add(java.util.Calendar.DAY_OF_MONTH, -dow) }
+                    o.put("scope", "w").put("key", dayFmt.format(sunday.time)).put("day", dow).put("date", dayFmt.format(c.time))
+                } else {
+                    o.put("scope", "m").put("key", monFmt.format(java.util.Date(p.deadline ?: System.currentTimeMillis())))
+                        .put("day", JSONObject.NULL)
+                }
+                tasks.put(o)
+            }
+            for (e in p.journal) if (!e.auto) notes.put(
+                JSONObject().put("id", "pm_" + e.id).put("date", dayFmt.format(java.util.Date(e.date)))
+                    .put("project", p.name).put("text", e.text)
+            )
+        }
+        return JSONObject()
+            .put("format", DZIENNIK_FORMAT)
+            .put("version", 1)
+            .put("exportedAt", System.currentTimeMillis())
+            .put("tasks", tasks)
+            .put("notes", notes)
+            .toString(2)
+    }
+
     // ---------------- CSV ----------------
 
     const val CSV_HEADER = "projekt;zadanie;status;priorytet;termin;notatki"

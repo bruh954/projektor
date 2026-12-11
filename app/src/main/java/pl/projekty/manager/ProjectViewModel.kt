@@ -175,6 +175,14 @@ class ProjectViewModel(app: Application) : AndroidViewModel(app) {
         if (csv) list.sumOf { it.tasks.size } else list.size
     }
 
+    /** Eksport zadań wybranych projektów do formatu aplikacji Dziennik. Zwraca liczbę zadań. */
+    fun exportToDziennik(uri: Uri, projectIds: Set<String>, includeDone: Boolean): Result<Int> = runCatching {
+        val chosen = projects.value.filter { it.id in projectIds }
+        val text = DataTransfer.toDziennik(chosen, includeDone)
+        resolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+        chosen.sumOf { p -> p.tasks.count { includeDone || it.status != TaskStatus.DONE } }
+    }
+
     /**
      * Importuje plik. Rozpoznaje JSON (kopia zapasowa) lub CSV (lista zadań).
      * Zwraca opis wyniku do pokazania użytkownikowi.
